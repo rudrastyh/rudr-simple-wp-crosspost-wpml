@@ -4,7 +4,7 @@
  * Description: Allows to crosspost posts in the appropriate language + connect the translations between.
  * Author: Misha Rudrastyh
  * Author URI: https://rudrastyh.com
- * Version: 1.0
+ * Version: 1.1
  * Plugin URI: https://rudrastyh.com/support/wpml-compatibility
  */
 
@@ -24,7 +24,7 @@ if( ! class_exists( 'Rudr_Simple_WP_Crosspost_WPML' ) ) {
 			if( isset( $lang_data[ 'language_code' ] ) && $lang_data[ 'language_code' ] ) {
 				$url = add_query_arg(
 					array(
-						'lang' => apply_filters( 'rudr_swc_wpml_pre_language_code', $lang_data[ 'language_code' ], $blog[ 'url' ] ), 
+						'lang' => apply_filters( 'rudr_swc_wpml_pre_language_code', $lang_data[ 'language_code' ], $blog[ 'url' ] ),
 					),
 					$url
 				);
@@ -43,9 +43,15 @@ if( ! class_exists( 'Rudr_Simple_WP_Crosspost_WPML' ) ) {
 					if( $post_id == $lang_data->element_id ) {
 						continue;
 					}
-					// check crossposting
-					if( $crossposted_id = Rudr_Simple_WP_Crosspost::is_crossposted( $lang_data->element_id, $blog_id ) ) {
-						$url = add_query_arg( 'translations[' . $lang_code . ']', $crossposted_id, $url );
+					if( function_exists( 'wc_get_product' ) && ( $product = wc_get_product( $lang_data->element_id ) ) ) {
+						// WooCommerce SKU connection
+						if( $crossposted_id = Rudr_Simple_Woo_Crosspost::is_crossposted_product( $product, $blog ) ) {
+							$url = add_query_arg( 'translations[' . $lang_code . ']', $crossposted_id, $url );
+						}
+					} else {
+						if( $crossposted_id = Rudr_Simple_WP_Crosspost::is_crossposted( $lang_data->element_id, $blog_id ) ) {
+							$url = add_query_arg( 'translations[' . $lang_code . ']', $crossposted_id, $url );
+						}
 					}
 				}
 			}
