@@ -4,7 +4,7 @@
  * Description: Allows to crosspost posts in the appropriate language + connect the translations between.
  * Author: Misha Rudrastyh
  * Author URI: https://rudrastyh.com
- * Version: 1.1
+ * Version: 1.2
  * Plugin URI: https://rudrastyh.com/support/wpml-compatibility
  */
 
@@ -13,7 +13,12 @@ if( ! class_exists( 'Rudr_Simple_WP_Crosspost_WPML' ) ) {
 	class Rudr_Simple_WP_Crosspost_WPML{
 
 		public function __construct(){
-			add_action( 'rudr_swc_pre_request_url', array( $this, 'endpoint' ), 10, 3 );
+			add_filter( 'rudr_swc_pre_request_url', array( $this, 'endpoint' ), 10, 3 );
+
+			// allow bulk actions only if language is selected for WooCommerce products
+			add_filter( 'bulk_actions-edit-product', array( $this, 'filter_bulk_actions' ), 999 );
+			add_filter( 'rudr_swc_pre_batch_request_url', array( $this, 'batch_endpoint' ), 10, 2 );
+			add_filter( 'rudr_swc_pre_crosspost_product_data', array( $this, 'batch_product_data' ), 99, 2 );
 		}
 
 		public function endpoint( $url, $post_id, $blog ) {
@@ -60,39 +65,73 @@ if( ! class_exists( 'Rudr_Simple_WP_Crosspost_WPML' ) ) {
 
 		}
 
+		/*******************************/
+		/*   WooCommerce Bulk Actions  */
+		/*******************************/
+		// Allow only to use bulk actions for WooCommerce products when there is a language selected
+		public function filter_bulk_actions( $bulk_actions ) {
+
+			if( isset( $_GET[ 'lang' ] ) && 'all' === $_GET[ 'lang' ] ) {
+				$bulk_actions = array_filter( $bulk_actions, function( $key ) {
+					return 0 !== strpos( $key, 'crosspost_to_' );
+				}, ARRAY_FILTER_USE_KEY );
+			}
+
+			return $bulk_actions;
+
+		}
+
+		public function batch_endpoint( $url, $body ) {
+
+			// we only need it for WooCommerce products
+			if( false !== strpos( $url, '/wc/v3/products/batch' ) ) {
+				$url = add_query_arg(
+					array(
+						'lang' => apply_filters( 'wpml_current_language', null ),
+					),
+					$url
+				);
+			}
+
+			return $url;
+		}
+
+		public function batch_product_data( $product_data, $blog ) {
+
+			$is_bulk_products = isset( $_REQUEST[ '_wpnonce' ] ) && wp_verify_nonce( $_REQUEST[ '_wpnonce' ], 'bulk-posts' );
+			if( ! $is_bulk_products ) {
+				return $product_data;
+			}
+
+			$product_id = $product_data[ 'source_product_id' ];
+			$lang_data = apply_filters( 'wpml_element_language_details', null, array( 'element_id' => $product_id, 'element_type' => 'post' ) );
+			$translations = apply_filters( 'wpml_get_element_translations', NULL, $lang_data->trid, 'post_product' );
+
+			if( $translations ) {
+				$blog_id = Rudr_Simple_WP_Crosspost::get_blog_id( $blog );
+				foreach( $translations as $lang_code => $lang_data ) {
+					// skip current post!
+					if( $product_id == $lang_data->element_id ) {
+						continue;
+					}
+
+					$product = wc_get_product( $lang_data->element_id );
+					if( ! $product ) {
+						continue;
+					}
+
+					if( $crossposted_id = Rudr_Simple_Woo_Crosspost::is_crossposted_product( $product, $blog ) ) {
+						$product_data[ 'translations' ][ $lang_code ] = $crossposted_id;
+					}
+				}
+
+			}
+
+			return $product_data;
+		}
+
 	}
 
 	new Rudr_Simple_WP_Crosspost_WPML;
 
 }
-
-// Snippet
-// add_action( 'rest_after_insert_page', function( $post, $request, $creating ) {
-//
-// 	if( ( ! $lang = $request->get_param( 'lang' ) ) || ( ! $translations = $request->get_param( 'translations' ) ) ) {
-// 		return;
-// 	}
-//
-// 	foreach( $translations as $translated_post_id ) { // as $lang_code => $translated_post_id
-// 		rudr_swc_connect_post_to_translation( $post->ID, $lang, $translated_post_id );
-// 	}
-//
-// }, 99, 3 );
-//
-// function rudr_swc_connect_post_to_translation( $post_lang_2_id, $lang_code, $post_lang_1_id ) {
-//
-// 	//stdClass Object ( [element_id] => 989 [trid] => 2037 [language_code] => es [source_language_code] => )
-//	//https://wpml.org/wpml-hook/wpml_element_language_details/
-// 	$lang_data = apply_filters( 'wpml_element_language_details', null, array( 'element_id' => $post_lang_1_id, 'element_type' => 'post' ) );
-//
-//	//https://wpml.org/wpml-hook/wpml_set_element_language_details/
-// 	$args = array(
-// 		'element_id'    => $post_lang_2_id,
-// 		'element_type'  => 'post_' . get_post_type( $post_lang_2_id ),
-// 		'trid'   => $lang_data->trid,
-// 		'language_code'   => $lang_code,
-// 		'source_language_code' => $lang_data->language_code, // source post 2 – language post 1
-// 	);
-// 	do_action( 'wpml_set_element_language_details', $args );
-//
-// }
